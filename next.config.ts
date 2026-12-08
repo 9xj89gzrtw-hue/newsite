@@ -22,6 +22,9 @@ const nextConfig: NextConfig = {
     ],
   },
   experimental: {
+    // c126 security upgrade: помечает апгрейд как security-обновление
+    // (Next 16.4.0 → 16.5.1) — требование next upgrade --agent=security.
+    agentUpgrade: "security",
     optimizePackageImports: ["lucide-react", "framer-motion", "gsap"],
     // Persist Turbo filesystem cache so next/font/google font CSS and
     // woff2 files are cached between CI builds, preventing "queries have
