@@ -72,27 +72,29 @@ jobs:
           test -f out/index.html || (echo "out/index.html missing"; exit 1)
           echo "Export OK: $(du -sh out | cut -f1)"
 
-      # c104: захардкоженные preload-URL шрифтов в layout.tsx ломаются молча,
-      # когда генератор сборки меняет хэш-суффиксы имён woff2 (прецедент:
-      # 404 двух Barlow-файлов на проде + preload-warnings в консоли юзера).
-      # Гейт: каждый URL из layout.tsx обязан существовать файлом в экспорте.
-      - name: Verify font preload URLs
+      # c126: preload-URL шрифтов больше не хардкодятся в layout.tsx —
+      # next/font сам вставляет <link rel="preload"> с актуальными хэшами.
+      # Гейт проверяет ФАКТИЧЕСКИЕ ссылки из экспорта: каждый preload-URL
+      # обязан существовать файлом (прецедент c104/c126: 404 preload).
+      - name: Verify font preloads exist in export
         run: |
           set -euo pipefail
-          urls=$(grep -oE '/_next/static/media/[A-Za-z0-9._-]+\.woff2' src/app/layout.tsx | sort -u)
+          urls=$(grep -rhoE 'href="/_next/static/media/[A-Za-z0-9._-]+\.woff2"' out/*.html \
+            | sed -E 's/^href="//; s/"$//' | sort -u)
           if [ -z "$urls" ]; then
-            echo "No hardcoded font preloads found in layout.tsx — skip"
-            exit 0
+            echo "::error::No font preload links found in export — next/font preload broken"
+            exit 1
           fi
           fail=0
-          for url in $urls; do
+          while IFS= read -r url; do
+            [ -n "$url" ] || continue
             if [ ! -f "out$url" ]; then
-              echo "::error::Font preload $url (layout.tsx) has no file in export — stale hash after toolchain upgrade? Fix layout.tsx."
+              echo "::error::Font preload $url has no file in export"
               fail=1
             else
               echo "OK: $url"
             fi
-          done
+          done <<< "$urls"
           exit $fail
 
       - name: Install sshpass

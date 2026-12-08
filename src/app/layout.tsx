@@ -51,8 +51,10 @@ import {
  *   --font-script / --font-nothing  → Marck Script (кириллический скрипт)
  *   --font-neutra-display           → Playfair Display
  *   --font-neutra-text              → --font-sans = Manrope
- * Preload: Prata (wordmark hero, LCP) + пара LCP-критичных woff2
- * через reactDomPreload ниже (обновлены под Oswald, c115).
+ * Preload: Prata (wordmark hero, LCP), Oswald и Manrope — штатным
+ * механизмом next/font (preload: true). Ручных URL больше нет: контент-хэши
+ * Google-шрифтов меняются между сборками (c126 — deploy упал на 404 preload
+ * после обновления файлов на Google Fonts).
  */
 
 // — Playfair Display: editorial display-serif с полной кириллицей (H2/H3,
@@ -84,7 +86,8 @@ const barlow = Oswald({
   subsets: ["latin", "cyrillic"],
   weight: "variable",
   display: "swap",
-  preload: false,
+  /* c126: preload — штатный механизм next/font (URL не хардкодим). */
+  preload: true,
 });
 
 // — Manrope (c115, зад. 4): чистый гротеск с кириллицей — body-sans.
@@ -96,7 +99,8 @@ const karla = Manrope({
   subsets: ["latin", "cyrillic"],
   weight: "variable",
   display: "swap",
-  preload: false,
+  /* c126: preload — штатный механизм next/font (URL не хардкодим). */
+  preload: true,
 });
 
 // — Prata: display-serif hero-вордмарк. c115 (зад. 4): + сабсет cyrillic —
@@ -440,35 +444,10 @@ export default function RootLayout({
      он не эмитится вовсе, в prod — дедупится в этот же хинт). 41KB PNG
      нужен в первые 0.45с (CSS-таймлайн дверей) — грузим до медиа-hero. */
   reactDomPreload("/brand/logo-256.png", { as: "image" });
-  /* 81-W2F3 [G MINOR #8 «дубли preload шрифтов»]: preload LCP-критичных
-     woff2 (81-F1) через Float API ReactDOM.preload — ручные <link> в
-     head-JSX дублировались с авто-preload'ами; Float-ресурс с тем же
-     href/attrs дедупится в РОВНО ОДИН <link>. crossorigin обязателен
-     для шрифтов (CORS-mode fetch, иначе двойной запрос).
-     c115 (зад. 4): preload-пара обновлена под замену Barlow→Oswald+
-     Manrope — теперь это КИРИЛЛИЧЕСКИЕ variable-файлы обоих семейств
-     (замер computed-шрифтов первого вьюпорта: навигация/«Листайте» —
-     Manrope-cyrillic; sticky-bar «Итого/30 гостей/Оставить заявку» —
-     Oswald-cyrillic; wordmark «nilov» — Prata, preloaded next/font'ом).
-     VF-файл покрывает все веса сразу (200–700 / 200–800). */
-  /* c104 (жалоба «404 на шрифтах в консоли»): хэш-суффиксы имён woff2
-     ПОМЕНЯЛИСЬ при смене генератора сборки — старые захардкоженные URL
-     давали 404 + preload-warnings на проде. Контентный префикс стабилен,
-     суффикс — нет. c115: имена пересверены с живым CSS :3001 (@font-face
-     src) после замены шрифтов: 8e410338…=Oswald cyrillic VF,
-     d3fe2f28…=Manrope cyrillic VF. Страховка от повторения — шаг «Verify
-     font preload URLs» в deploy.yml: сборка падает, если файла нет в
-     экспорте. */
-  reactDomPreload("/_next/static/media/8e410338cab7e12e-s.2888ryxa0751p.woff2", {
-    as: "font",
-    type: "font/woff2",
-    crossOrigin: "anonymous",
-  });
-  reactDomPreload("/_next/static/media/d3fe2f289711ac3f-s.1l2zhvq5eocqf.woff2", {
-    as: "font",
-    type: "font/woff2",
-    crossOrigin: "anonymous",
-  });
+  /* c126: preload шрифтов — только штатный механизм next/font.
+     Ручные URL убраны: контент-хэши Google-шрифтов меняются между
+     сборками (deploy 09.12.2026 упал: два preload-URL давали 404).
+     Гейт deploy.yml проверяет ФАКТИЧЕСКИЕ <link rel=preload> из экспорта. */
   // Cycle 49 (font-fix): next/font variable classes live on <html> (= :root)
   // so that :root-level custom properties in globals.css (e.g.
   // --ea-font-display: var(--font-serif)) can resolve them. Declared on
