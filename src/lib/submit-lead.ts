@@ -1,4 +1,5 @@
 import { normalizePhone } from "@/lib/phone";
+import { captureAttribution, getAttribution } from "@/lib/attribution";
 
 /**
  * c95 (1-d): клиентский сабмит лида на РЕАЛЬНЫЙ бэкенд.
@@ -333,6 +334,10 @@ async function outboxFlush(): Promise<void> {
  */
 export function resendPendingLeads(): void {
   if (!isBrowser) return;
+  /* c126: первый визит (utm/yclid/referrer) фиксируем на КАЖДОЙ публичной
+   * странице — иначе атрибуция появилась бы только у тех, кто сразу
+   * отправил заявку. */
+  captureAttribution();
   const w = window as Window & { __nilovLeadOutboxInit?: boolean };
   if (w.__nilovLeadOutboxInit) return;
   w.__nilovLeadOutboxInit = true;
@@ -390,6 +395,10 @@ export async function submitLead(p: LeadSubmitArgs): Promise<LeadResult> {
    * c98-A: elapsedMs НЕ подменяем нулём — отсутствующее поле сервер
    * больше не считает ловушкой (старый бандл с `?? 0` губил заявки). */
   const clientId = makeClientId();
+  /* c126: атрибуция — первый/последний рекламный контакт (utm/yclid/
+   * gclid/fbclid/referrer/landing). null = localStorage недоступен или
+   * данных нет — поле просто не уйдёт. */
+  const attribution = getAttribution();
   const bodyObj: Record<string, unknown> = {
     clientId,
     name: p.name,
@@ -401,6 +410,7 @@ export async function submitLead(p: LeadSubmitArgs): Promise<LeadResult> {
     honeypot: p.honeypot || undefined,
     elapsedMs: typeof p.elapsedMs === "number" && p.elapsedMs > 0 ? p.elapsedMs : undefined,
     payload: p.payload ?? {},
+    attribution: attribution ?? undefined,
   };
 
   /* Заявка сначала «на бумаге» (outbox), потом в сеть — крэш вкладки

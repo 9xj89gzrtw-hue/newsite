@@ -200,6 +200,25 @@ if ($payload !== null && $payload !== []) {
     }
 }
 
+/* c126: атрибуция трафика (utm/yclid/gclid/fbclid/referrer/landing).
+ * Некорректная/слишком большая атрибуция НЕ роняет заявку — просто
+ * отбрасывается: доставка лида важнее аналитики. */
+$attribution = $body['attribution'] ?? null;
+if ($attribution !== null && $attribution !== []) {
+    if (!is_array($attribution)) {
+        $attribution = null;
+    } else {
+        $attributionJson = json_encode($attribution, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($attributionJson === false || strlen($attributionJson) > 4096) {
+            $attribution = null;
+        } else {
+            $attribution = sanitize_attribution($attribution);
+        }
+    }
+} else {
+    $attribution = null;
+}
+
 /* ------------------------- запись заявки ----------------------------- */
 /* (блок clientId удалён — проверка форматы+дедуп переехали ДО rate-limit,
  * c98-FIX1; сюда доходят только «не найденные» clientId — атомарный dedup
@@ -221,6 +240,8 @@ $lead = [
     // total, preferredTime, undecided, …) — поля калькулятора добавляются
     // формами без изменения этого эндпоинта
     'payload' => ($payload === null || $payload === []) ? null : $payload,
+    /* c126: атрибуция первого/последнего рекламного касания. */
+    'attribution' => $attribution,
     // c98-A: ключ идемпотентности (быстрый dedup-путь выше + атомарный в store_lead)
     'clientId' => is_string($clientId) ? $clientId : null,
 ];
@@ -826,6 +847,106 @@ function lead_money($n): string
 }
 
 /**
+ * c126 — нормализация атрибуции из тела заявки: только известные поля,
+ * строки ≤200 символов, ts — положительное целое. Возвращает
+ * ['first'=>[...], 'last'=>[...]] или null.
+ */
+function sanitize_attribution($attribution): ?array
+{
+    if (!is_array($attribution)) {
+        return null;
+    }
+    $fields = [
+        'landing', 'referrer',
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+        'yclid', 'gclid', 'fbclid',
+    ];
+    $out = [];
+    foreach (['first', 'last'] as $k) {
+        $t = $attribution[$k] ?? null;
+        if (!is_array($t)) {
+            continue;
+        }
+        $clean = [];
+        $ts = $t['ts'] ?? null;
+        if (is_int($ts) && $ts > 0) {
+            $clean['ts'] = $ts;
+        } elseif (is_numeric($ts) && (int)$ts > 0) {
+            $clean['ts'] = (int)$ts;
+        }
+        foreach ($fields as $f) {
+            $v = $t[$f] ?? null;
+            if (!is_string($v)) {
+                continue;
+            }
+            $v = preg_replace('/[\x00-\x1F\x7F]/u', '', $v);
+            if (!is_string($v)) {
+                continue;
+            }
+            $v = trim($v);
+            if ($v === '') {
+                continue;
+            }
+            $clean[$f] = str_trunc($v, 200);
+        }
+        if ($clean !== []) {
+            $out[$k] = $clean;
+        }
+    }
+    return $out === [] ? null : $out;
+}
+
+/**
+ * c126 — строки атрибуции [label => value] для писем/Telegram.
+ * last-touch приоритетнее first (последнее объявление, с которого пришли);
+ * пустые поля не попадают.
+ */
+function lead_attribution_rows(array $lead): array
+{
+    $a = is_array($lead['attribution'] ?? null) ? $lead['attribution'] : [];
+    $last = is_array($a['last'] ?? null) ? $a['last'] : [];
+    $first = is_array($a['first'] ?? null) ? $a['first'] : [];
+    $pick = static function (string $f) use ($last, $first): ?string {
+        foreach ([$last, $first] as $t) {
+            if (isset($t[$f]) && is_string($t[$f]) && $t[$f] !== '') {
+                return $t[$f];
+            }
+        }
+        return null;
+    };
+    $rows = [];
+    $src = $pick('utm_source');
+    $med = $pick('utm_medium');
+    $camp = $pick('utm_campaign');
+    if ($src !== null || $med !== null) {
+        $rows['Реклама'] = trim(($src ?? '') . ' / ' . ($med ?? ''), ' /');
+    }
+    if ($camp !== null) {
+        $rows['Кампания'] = $camp;
+    }
+    if (($content = $pick('utm_content')) !== null) {
+        $rows['Объявление'] = $content;
+    }
+    if (($term = $pick('utm_term')) !== null) {
+        $rows['Ключ'] = $term;
+    }
+    foreach (['yclid', 'gclid', 'fbclid'] as $clickKey) {
+        $click = $pick($clickKey);
+        if ($click !== null) {
+            $rows['Клик-ID (' . $clickKey . ')'] = $click;
+            break;
+        }
+    }
+    if (($referrer = $pick('referrer')) !== null) {
+        $rows['Referrer'] = $referrer;
+    }
+    if (($landing = $pick('landing')) !== null) {
+        $rows['Страница входа'] = $landing;
+    }
+    return $rows;
+}
+
+/**
  * c100 — строки деталей заявки [label => value] в порядке важности для
  * менеджера; null-значения выкидываются. Один источник для текста и HTML
  * писем: формат/гости/дата/время/расчёт/допуслуги/комментарий.
@@ -1050,6 +1171,20 @@ function lead_tg_text(array $lead, ?string $clientPlan = null): string
         $lines[] = '📎 ' . $e($clientPlan);
     }
     $lines[] = '🌐 Источник: ' . $e(lead_source_label($lead['source']));
+    /* c126: рекламный трафик — одной строкой (source/medium · кампания ·
+     * объявление), чтобы менеджер сразу видел, с какого объявления лид. */
+    $attr = lead_attribution_rows($lead);
+    if ($attr !== []) {
+        $bits = [];
+        foreach (['Реклама', 'Кампания', 'Объявление'] as $k) {
+            if (isset($attr[$k])) {
+                $bits[] = $attr[$k];
+            }
+        }
+        if ($bits !== []) {
+            $lines[] = '📈 Трафик: ' . $e(implode(' · ', $bits));
+        }
+    }
     $lines[] = '🆔 <code>' . $e($lead['id']) . '</code> · ' . $e(date('d.m.Y H:i', (int)$lead['ts']));
     return implode("\n", $lines);
 }
@@ -1085,6 +1220,16 @@ function lead_mail_text(array $lead, ?string $clientPlan = null): string
         $L[] = $rule;
         $L[] = $rows['Комментарий'];
     }
+    /* c126: откуда пришёл клиент (utm/yclid/referrer/landing). */
+    $attr = lead_attribution_rows($lead);
+    if ($attr !== []) {
+        $L[] = '';
+        $L[] = 'ИСТОЧНИК ТРАФИКА';
+        $L[] = $rule;
+        foreach ($attr as $k => $v) {
+            $L[] = $k . ': ' . $v;
+        }
+    }
     $L[] = '';
     $L[] = 'СЛУЖЕБНОЕ';
     $L[] = $rule;
@@ -1113,6 +1258,14 @@ function lead_owner_mail_html(array $lead, ?string $clientPlan = null): string
             . '<td style="padding:7px 0;font:15px/1.5 Arial,sans-serif;color:#23201b;font-weight:bold;vertical-align:top;">' . nl2br($h($v)) . '</td>'
             . '</tr>';
     }
+    /* c126: источник трафика — отдельной секцией после мероприятия. */
+    $attrTr = '';
+    foreach (lead_attribution_rows($lead) as $k => $v) {
+        $attrTr .= '<tr>'
+            . '<td style="padding:7px 0;font:13px/1.4 Arial,sans-serif;color:#8a8175;white-space:nowrap;vertical-align:top;width:170px;">' . $h($k) . '</td>'
+            . '<td style="padding:7px 0;font:14px/1.5 Arial,sans-serif;color:#3d3831;vertical-align:top;">' . $h($v) . '</td>'
+            . '</tr>';
+    }
     $commentBlock = isset($rows['Комментарий'])
         ? '<div style="margin:18px 0 0;padding:14px 18px;background:#faf6ee;border-left:4px solid #d4a373;border-radius:0 8px 8px 0;">'
             . '<div style="font:12px/1.3 Arial,sans-serif;color:#8a8175;letter-spacing:1px;margin-bottom:6px;">КОММЕНТАРИЙ КЛИЕНТА</div>'
@@ -1132,6 +1285,9 @@ function lead_owner_mail_html(array $lead, ?string $clientPlan = null): string
             : '')
         . '<tr><td colspan="2" style="padding:16px 0 2px;font:bold 12px/1.3 Arial,sans-serif;color:#d4a373;letter-spacing:2px;">МЕРОПРИЯТИЕ</td></tr>'
         . $tr
+        . ($attrTr !== ''
+            ? '<tr><td colspan="2" style="padding:16px 0 2px;font:bold 12px/1.3 Arial,sans-serif;color:#d4a373;letter-spacing:2px;">ИСТОЧНИК ТРАФИКА</td></tr>' . $attrTr
+            : '')
         . '</table>'
         . $commentBlock
         . '<div style="margin:20px 0 0;padding:12px 16px;background:#f4efe7;border-radius:8px;font:13px/1.5 Arial,sans-serif;color:#3d3831;">'

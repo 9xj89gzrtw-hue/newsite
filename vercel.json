@@ -23,7 +23,7 @@
       "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'self' https://yandex.ru https://*.yandex.ru https://yandex.by https://*.yandex.by https://yandex.com https://*.yandex.com https://yandex.com.tr https://*.yandex.com.tr https://webvisor.com https://*.webvisor.com https://metrika.yandex.ru https://*.metrika.yandex.ru" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
       ]
     },
@@ -31,6 +31,12 @@
       "source": "/_next/static/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/media/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=2592000" }
       ]
     }
   ]

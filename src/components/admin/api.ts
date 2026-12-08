@@ -106,6 +106,26 @@ export function isVercelMirror(): boolean {
 
 /* ------------------------------------------------------------------- types */
 
+/** c126: касание трафика (первое/последнее) — поля необязательные. */
+export interface LeadAttributionTouch {
+  ts?: number;
+  landing?: string;
+  referrer?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  utm_term?: string;
+  yclid?: string;
+  gclid?: string;
+  fbclid?: string;
+}
+
+export interface LeadAttribution {
+  first?: LeadAttributionTouch;
+  last?: LeadAttributionTouch;
+}
+
 export interface Lead {
   id: string;
   /** UNIX-секунды от PHP time() (или строка — на случай будущего формата). */
@@ -118,6 +138,8 @@ export interface Lead {
   email?: string;
   comment?: string;
   payload?: Record<string, unknown>;
+  /** c126: первый/последний рекламный контакт (utm/yclid/referrer/landing). */
+  attribution?: LeadAttribution | null;
   /** c98-A: ключ идемпотентности (UUID от клиента) — дедуп ретраев. */
   clientId?: string | null;
   /** c98-A: имя backup-файла, если лид записан после битого leads.json. */

@@ -75,6 +75,8 @@ import { Magnetic } from "@/components/motion/magnetic";
 import { ScrambleText } from "@/components/motion/scramble-text";
 import { SplitTextReveal } from "@/components/motion/split-text-reveal";
 import { MENU_TYPES, formatRUB, type MenuType } from "@/lib/pricing";
+import { GOALS, trackGoal } from "@/lib/analytics";
+import { landOnFormatAnchor } from "@/lib/format-anchor";
 import "./hacc-menu.css";
 
 /* ------------------------------------------------------------------ config */
@@ -291,7 +293,7 @@ function MenuRack({
 
   const N = cats.length;
 
-  /** Одна панель открыта (SSR: первая — как в услугах). null = все закрыты. */
+  /** Одна панель открыта (SSR: первая — как в услугах). null = все закрыты. */
   const [openIndex, setOpenIndex] = useState<number | null>(0);
   /** Выбранный пакет на категорию — память не сбрасывается при переключении. */
   const [pkgs, setPkgs] = useState<Record<string, number>>({});
@@ -301,6 +303,35 @@ function MenuRack({
    *  естественной, чтение идёт скроллом СТРАНИЦЫ — привычным способом;
    *  в конце списка — пилюля «Свернуть список». */
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  /* c126: невидимые якоря форматов (#format-furshet, #format-banquet,
+   * #format-snack-box, #format-coffee-break, #format-vegetarian,
+   * #format-bbq) — внешние ссылки из Яндекс Бизнеса открывают нужную
+   * панель. Без hash — внешний вид не меняется. Алиас: furshet → buffet. */
+  useEffect(() => {
+    const ALIAS: Record<string, string> = { "format-furshet": "buffet" };
+    let cancelLanding: (() => void) | null = null;
+    const openFromHash = () => {
+      /* Любая смена hash отменяет предыдущую посадку: поздний такт не
+         имеет права вернуть страницу к старому формату. */
+      cancelLanding?.();
+      cancelLanding = null;
+      const hash = window.location.hash.replace(/^#/, "");
+      if (!hash.startsWith("format-")) return;
+      const id = ALIAS[hash] ?? hash.slice("format-".length);
+      const idx = cats.findIndex((c) => c.id === id);
+      if (idx < 0) return;
+      setOpenIndex(idx);
+      /* Два такта + гвард «юзер сам начал скроллить» — см. lib/format-anchor. */
+      cancelLanding = landOnFormatAnchor(() => itemRefs.current[idx]);
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => {
+      cancelLanding?.();
+      window.removeEventListener("hashchange", openFromHash);
+    };
+  }, [cats]);
 
   /* 3-c (жалоба «раздел банкет прыгает при переключении»): таб пакета
      меняет состав списка — ремоунт по key=pkg.name рвёт внутренний
@@ -750,6 +781,8 @@ function MenuRack({
       try {
         const { generateMenuPdf } = await import("@/lib/pdf-client");
         await generateMenuPdf(catId, pi);
+        /* c126: цель pdf_download — только после успешной генерации. */
+        trackGoal(GOALS.PDF_DOWNLOAD, { kind: "pkg", catId, pkg: pi });
       } catch {
         setPkgPdfError(catId);
       } finally {
@@ -1149,6 +1182,7 @@ function MenuRack({
         return (
           <motion.div
             key={cat.id}
+            id={`format-${cat.id}`}
             ref={(el) => {
               itemRefs.current[k] = el;
             }}
@@ -1162,6 +1196,15 @@ function MenuRack({
             variants={itemVariants}
             custom={k}
           >
+            {/* c126: алиас якоря (нулевой размер, невидим) — внешняя
+                ссылка #format-furshet открывает «Фуршет» (buffet). */}
+            {cat.id === "buffet" ? (
+              <span
+                id="format-furshet"
+                aria-hidden="true"
+                style={{ position: "absolute", top: 0, left: 0, width: 1, height: 1 }}
+              />
+            ) : null}
             {/* — — корешок: вертикальная «обложка книги» — — */}
             <h3 className="hmenu__spine-heading">
               <button
@@ -1614,6 +1657,8 @@ export function HaccMenu() {
       // не менялся: generateMenuPdf("all") как раньше.
       const { generateMenuPdf } = await import("@/lib/pdf-client");
       await generateMenuPdf("all");
+      /* c126: цель pdf_download — только после успешной генерации. */
+      trackGoal(GOALS.PDF_DOWNLOAD, { kind: "all" });
     } catch {
       setPdfError(true);
     } finally {

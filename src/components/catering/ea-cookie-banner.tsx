@@ -36,14 +36,15 @@ import { loadAnalytics } from "@/lib/analytics";
  *     modal: NO focus trap — Tab moves through the links/buttons and
  *     continues into the page naturally (FIX-5, WCAG 2.1.2 / W1-D F5).
  *     Escape NOT bound. Body scroll NOT locked.
- *   - "Accept all" enables analytics — W3 (cycle-71): Yandex.Metrika now
- *     actually loads via lib/analytics.ts (env-gated, noop without
- *     NEXT_PUBLIC_YANDEX_METRIKA_ID; the Cycle-28 console.log stub is
- *     retired). Reload with a live accepted-choice also loads it on mount.
- *     c99-C: точка входа — async loadAnalytics(): сперва свежие настройки
- *     из админки (GET /api/vars.php — ID Метрики, Вебвизор, GA4, пиксели),
- *     при недоступности — env-фолбэк деплоя. Контракт 152-ФЗ не меняется:
- *     до «Принять все» ноль сторонних запросов.
+ *   - "Понятно" (c126: уведомительный формат — одна кнопка) скрывает
+ *     карточку на 14 дней и фиксирует принятие в localStorage. Аналитика
+ *     (Яндекс.Метрика/GA4/пиксели) загружается НА МОНТАЖЕ на всех
+ *     публичных страницах — без ожидания клика (законный интерес:
+ *     обезличенная статистика; текст баннера это сообщает). На /admin
+ *     аналитики нет (guard в loadAnalytics). c99-C: точка входа —
+ *     async loadAnalytics(): сперва свежие настройки из админки
+ *     (GET /api/vars.php — ID Метрики, Вебвизор, GA4, пиксели),
+ *     при недоступности — env-фолбэк деплоя.
  *
  * 81-F2 (критики A+B CRITICAL, редизайн компакта): полноширинная полоса
  *   внизу перекрывала нижние ~25% hero-CTA и строку футера до accept — и на
@@ -133,13 +134,6 @@ const LINK_TERMS_HREF = "/terms";
 // золотой текст на тёмной панели — был корректен для espresso-фона.
 const LINK_CLASS =
   "text-[#0A0908] underline decoration-[#C9A227] decoration-1 underline-offset-[3px] transition-colors hover:decoration-[#8A6D1F] hover:decoration-2 focus-visible:decoration-[#8A6D1F] focus-visible:decoration-2 py-4 -my-4";
-// c85-A: outline-кнопки — канон светлых секций: текст espresso на креме
-// (18.27:1), рамка espresso/35, ховер — ИНВЕРСИЯ (заливка espresso +
-// крем-текст 18.32:1), как у hcta-btn шапки. .cookie-cta-outline
-// (globals.css) докрашивает рамку в золото на ховере — цвет-состояние,
-// transform-free, гейт (hover:hover).
-const BTN_OUTLINE_CLASS =
-  "cookie-cta-outline border border-[rgba(10,9,8,0.35)] bg-transparent text-[#0A0908] hover:bg-[#0A0908] hover:text-cream hover:border-[#C9A227] focus-visible:bg-[#0A0908] focus-visible:text-cream focus-visible:border-[#C9A227]";
 // c85-A: solid-кнопка — акцент сайта: золотая заливка #C9A227 +
 // espresso-текст (8.22:1; белый на золоте = 2.42:1 FAIL, поэтому текст
 // тёмный), приподнята мягкой золотой тенью (BTN_SOLID_STYLE ниже).
@@ -246,18 +240,10 @@ function writeChoice(choice: Choice): void {
 }
 
 /**
- * W3 / K6-CRITICAL: живой (не просроченный) consent именно на
- * АНАЛИТИЧЕСКУЮ категорию — только «Принять все» (KEYS.accepted).
- * «Только необходимые»/«Отклонить» метрику НЕ включают.
+ * c126: уведомительный формат — аналитика включается на монтаже (см.
+ * loadAnalytics), поэтому отдельная проверка «аналитического согласия»
+ * больше не нужна: живой выбор любого типа лишь скрывает карточку.
  */
-function hasActiveAnalyticsConsent(): boolean {
-  try {
-    const raw = window.localStorage.getItem(KEYS.accepted);
-    return !!raw && !isExpired(parseStamp(raw));
-  } catch {
-    return false; // localStorage unavailable — не включаем метрику.
-  }
-}
 
 export function EaCookieBanner() {
   const [visible, setVisible] = useState(false);
@@ -266,15 +252,15 @@ export function EaCookieBanner() {
   const bannerRef = useRef<HTMLDivElement>(null);
 
   // Mount: clear stale (>14 days) choices, then decide whether to show.
-  // W3 / K6-CRITICAL: консент на аналитику выдан ранее (не просрочен) →
-  // грузим аналитику сразу, не дожидаясь повторного показа баннера
-  // (баннер при живом выборе не показывается вовсе). c99-C: loadAnalytics
-  // асинхронно тянет настройки владельца из админки (/api/vars.php);
-  // без ID и там, и в env — безопасный noop.
+  // c126: аналитика грузится ВСЕГДА на публичных страницах (уведомительный
+  // формат; на /admin — guard внутри loadAnalytics). Баннер лишь сообщает
+  // об этом и скрывается на 14 дней после «Понятно». c99-C: loadAnalytics
+  // асинхронно тянет настройки владельца из админки (/api/vars.php);
+  // без ID и там, и в env — безопасный noop.
   useEffect(() => {
     clearStaleChoices();
     setVisible(!hasActiveChoice());
-    if (hasActiveAnalyticsConsent()) void loadAnalytics();
+    void loadAnalytics();
   }, []);
 
   // Cycle 41 / FIX-5: flag on <body> so fixed elements (phone FAB) can
@@ -352,18 +338,11 @@ export function EaCookieBanner() {
   const decide = (choice: Choice) => {
     writeChoice(choice);
     setVisible(false);
-    if (choice === "accepted") {
-      // W3 / K6-CRITICAL: реальный загрузчик аналитики вместо
-      // console.log-заглушки (Cycle 28 «TBD»). c99-C: loadAnalytics() —
-      // настройки владельца из админки (Метрика/Вебвизор/GA4/пиксели),
-      // фолбэк — env-ID деплоя. Скрипты ставятся ТОЛЬКО здесь и при живом
-      // консенте на монте (см. выше) — до «Принять все» ноль сторонних
-      // запросов (152-ФЗ). void: промис не должен держать обработчик.
-      void loadAnalytics();
-      console.info(
-        "[ea-cookie-banner] analytics consent granted — runtime analytics loader invoked",
-      );
-    }
+    /* c126: аналитика уже загружена на монтаже — клик лишь фиксирует
+     * «Понятно» и скрывает карточку на 14 дней. */
+    console.info(
+      "[ea-cookie-banner] cookies notice acknowledged — analytics already active",
+    );
   };
 
   const initial = prefersReducedMotion
@@ -449,7 +428,8 @@ export function EaCookieBanner() {
                 color: "rgba(10, 9, 8, 0.8)",
               }}
             >
-              Мы используем cookies для аналитики. Подробнее:{" "}
+              Мы используем cookies для аналитики. Продолжая пользоваться
+              сайтом, вы соглашаетесь с этим. Подробнее:{" "}
               <a
                 href={LINK_PRIVACY_HREF}
                 target="_blank"
@@ -468,37 +448,18 @@ export function EaCookieBanner() {
                 Условия
               </a>.
             </p>
-            {/* Кнопки: c89 — кегль 13px (читаемость для пожилых): ряд из
-                трёх НЕ влезает одной строкой даже на ≥390px (бюджет — в
-                комментарии BTN_BASE_STYLE) — flex-wrap переносит
-                («Принять все» приезжает полной строкой, ≤2 ряда).
-                whitespace-nowrap — «ПРИНЯТЬ ВСЕ» не рвётся в 2 строки
-                внутри кнопки. Один акцент: золотая заливка только у
-                «Принять все» — restraint-принцип докстринга. */}
-            <div className="mt-2 flex flex-row flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => decide("rejected")}
-                style={BTN_BASE_STYLE}
-                className={`${BTN_OUTLINE_CLASS} flex-1 whitespace-nowrap px-1 py-2 text-[13px]`}
-              >
-                Отклонить
-              </button>
-              <button
-                type="button"
-                onClick={() => decide("essential")}
-                style={BTN_BASE_STYLE}
-                className={`${BTN_OUTLINE_CLASS} flex-1 whitespace-nowrap px-1 py-2 text-[13px]`}
-              >
-                Необходимые
-              </button>
+            {/* c126: уведомительный формат — ОДНА кнопка «Понятно»
+                (тот же золотой solid-стиль, та же геометрия 44px).
+                Прежние три кнопки убраны: выбора «отклонить аналитику»
+                больше нет — сайт использует обезличенную статистику. */}
+            <div className="mt-2 flex flex-row items-center gap-2">
               <button
                 type="button"
                 onClick={() => decide("accepted")}
                 style={BTN_SOLID_STYLE}
                 className={`${BTN_SOLID_CLASS} flex-1 whitespace-nowrap px-1 py-2 text-[13px]`}
               >
-                Принять все
+                Понятно
               </button>
             </div>
           </div>

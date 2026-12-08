@@ -63,6 +63,7 @@ import { Magnetic } from "@/components/motion/magnetic";
 import { ScrambleText } from "@/components/motion/scramble-text";
 import { SplitTextReveal } from "@/components/motion/split-text-reveal";
 import { SERVICE_PANELS, type ServicePanel } from "@/lib/pricing";
+import { landOnFormatAnchor } from "@/lib/format-anchor";
 import "./hacc-services.css";
 
 /* ------------------------------------------------------------------ config */
@@ -305,6 +306,7 @@ function HaccRack({
 
   const N = items.length;
 
+
   /** One panel open at a time (gamma exclusivity); null = all closed
    *  (mobile toggle-close only). SSR renders #1 open — matches client. */
   const [openIndex, setOpenIndex] = useState<number | null>(0);
@@ -315,6 +317,38 @@ function HaccRack({
   const [desktopFine, setDesktopFine] = useState(false);
   /** ≥1024px → autoplay allowed (mobile layout-shift guard) */
   const [isDesktop, setIsDesktop] = useState(false);
+
+  /* c126: невидимые якоря форматов для внешних ссылок (Яндекс Бизнес,
+   * карточка организации): #format-svadby, #format-korporativ,
+   * #format-gastro-boxes, #format-show, #format-bar, #format-veg-halal…
+   * Без hash — ничего не происходит (внешний вид не меняется); с hash —
+   * открываем нужную панель и подводим её к шапке (Lenis → scrollIntoView).
+   * Алиасы: show → shou-stancii, gastro-boxes → gastro-boksy. */
+  useEffect(() => {
+    const ALIAS: Record<string, string> = {
+      "format-show": "shou-stancii",
+      "format-gastro-boxes": "gastro-boksy",
+    };
+    let cancelLanding: (() => void) | null = null;
+    const openFromHash = () => {
+      /* Любая смена hash отменяет предыдущую посадку (см. hacc-menu). */
+      cancelLanding?.();
+      cancelLanding = null;
+      const hash = window.location.hash.replace(/^#/, "");
+      if (!hash.startsWith("format-")) return;
+      const id = ALIAS[hash] ?? hash.slice("format-".length);
+      const idx = items.findIndex((s) => s.id === id);
+      if (idx < 0) return;
+      setOpenIndex(idx);
+      cancelLanding = landOnFormatAnchor(() => itemRefs.current[idx]);
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => {
+      cancelLanding?.();
+      window.removeEventListener("hashchange", openFromHash);
+    };
+  }, [items]);
 
   const paused = hovering || focusWithin || docHidden || !inView;
 
@@ -623,6 +657,7 @@ function HaccRack({
         return (
           <motion.div
             key={s.id}
+            id={`format-${s.id}`}
             ref={(el) => {
               itemRefs.current[k] = el;
             }}
@@ -636,6 +671,22 @@ function HaccRack({
             variants={itemVariants}
             custom={k}
           >
+            {/* c126: алиасы якорей (нулевой размер, невидимы) — внешние
+                ссылки со «своими» slug'ами открывают ту же панель. */}
+            {s.id === "gastro-boksy" ? (
+              <span
+                id="format-gastro-boxes"
+                aria-hidden="true"
+                style={{ position: "absolute", top: 0, left: 0, width: 1, height: 1 }}
+              />
+            ) : null}
+            {s.id === "shou-stancii" ? (
+              <span
+                id="format-show"
+                aria-hidden="true"
+                style={{ position: "absolute", top: 0, left: 0, width: 1, height: 1 }}
+              />
+            ) : null}
             {/* — — — spine: the vertical "корешок" click target — — */}
             <h3 className="hacc__spine-heading">
               {/* Task 5-C: motion.button — whileTap scale 0.98 gives the

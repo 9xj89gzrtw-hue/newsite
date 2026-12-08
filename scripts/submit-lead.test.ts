@@ -6,10 +6,12 @@ import { normalizePhone } from "../src/lib/phone";
 // Evaluate only this local module, with an isolated browser/storage/fetch
 // fixture. No test can send a real request or persist personal data.
 const source = readFileSync(resolve(import.meta.dir, "../src/lib/submit-lead.ts"), "utf8")
-  .replace('import { normalizePhone } from "@/lib/phone";', "");
+  .replace('import { normalizePhone } from "@/lib/phone";', "")
+  .replace('import { captureAttribution, getAttribution } from "@/lib/attribution";', "");
 const compiled = new Bun.Transpiler({ loader: "ts", target: "browser" })
   .transformSync(source).replace(/\bexport /g, "");
 const load = new Function("window", "fetch", "normalizePhone", "navigator", "crypto",
+  "captureAttribution", "getAttribution",
   `${compiled}\nreturn { submitLead, resendPendingLeads };`);
 const args = { name: "Local fixture", phone: "8 (911) 941-72-05", source: "calculator", consent: true, elapsedMs: 2000 };
 const key = "catering-lead-outbox";
@@ -28,7 +30,7 @@ function fixture(fetcher: (url: string, init: RequestInit) => Promise<Response>,
       return { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) };
     },
   };
-  const api = load(win, fetcher, normalizePhone, { sendBeacon: (_url: string, body: Blob) => { beacons.push(body); return true; } }, crypto);
+  const api = load(win, fetcher, normalizePhone, { sendBeacon: (_url: string, body: Blob) => { beacons.push(body); return true; } }, crypto, () => null, () => null);
   return { ...api, storage, events, timers, beacons };
 }
 

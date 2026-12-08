@@ -275,6 +275,9 @@ function initCustomHead(html: string): void {
  */
 export async function loadAnalytics(): Promise<void> {
   if (typeof window === "undefined" || typeof document === "undefined") return;
+  /* c126: на /admin аналитика не нужна (внутренняя панель, не витрина):
+     ни Метрики, ни GA4, ни пикселей — ноль сторонних запросов. */
+  if (window.location.pathname.startsWith("/admin")) return;
   if (loadStarted) return;
   loadStarted = true;
 

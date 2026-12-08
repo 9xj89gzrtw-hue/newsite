@@ -81,6 +81,34 @@ const SOURCE_LABELS: Record<string, string> = {
   footer: "подвал",
 };
 
+/**
+ * c126: короткая метка рекламного источника для бейджа заявки.
+ * Приоритет — last touch (последнее объявление), фолбэк — first.
+ * null = атрибуции нет (прямой заход без меток).
+ */
+function attributionBadge(lead: Lead): { label: string; title: string } | null {
+  const a = lead.attribution;
+  const last = a?.last ?? a?.first;
+  const first = a?.first;
+  if (!last && !first) return null;
+  const src = last?.utm_source ?? first?.utm_source;
+  const med = last?.utm_medium ?? first?.utm_medium;
+  const camp = last?.utm_campaign ?? first?.utm_campaign;
+  if (!src && !med && !camp) return null;
+  const label = [src, camp].filter(Boolean).join(" · ") || med || "реклама";
+  const title = [
+    src ? `источник: ${src}` : null,
+    med ? `канал: ${med}` : null,
+    camp ? `кампания: ${camp}` : null,
+    last?.utm_content ? `объявление: ${last.utm_content}` : null,
+    last?.yclid ? `yclid: ${last.yclid}` : null,
+    last?.referrer ? `referrer: ${last.referrer}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { label, title };
+}
+
 /* ------------------------------------------------------- воронка (c102) */
 
 /** Порядок = жизненный цикл заявки; id совпадают с admin.php (status). */
@@ -656,6 +684,19 @@ function LeadCard({
               >
                 {SOURCE_LABELS[lead.source] ?? lead.source}
               </Badge>
+              {/* c126: рекламный источник заявки — source/campaign из UTM. */}
+              {(() => {
+                const ab = attributionBadge(lead);
+                return ab ? (
+                  <Badge
+                    variant="outline"
+                    className="rounded-full border-gold/50 bg-gold/10 text-[11px] font-normal text-ink"
+                    title={ab.title}
+                  >
+                    📈 {ab.label}
+                  </Badge>
+                ) : null;
+              })()}
               {/* c102: авто-маркеры — чем система уже помогла по этой заявке
                   (дожим клиенту / напоминание владельцу). */}
               {lead.followupTs ? (
